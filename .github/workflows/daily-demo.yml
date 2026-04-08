@@ -1,0 +1,40 @@
+name: Daily Demo - Auto Incident Simulation
+
+on:
+  schedule:
+    - cron: '0 9 * * MON-FRI'
+  workflow_dispatch:
+
+jobs:
+  run-demo:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        scenario:
+          - high-cpu
+          - memory-leak
+          - database-slow
+
+    steps:
+      - uses: actions/checkout@v3
+
+      - uses: actions/setup-python@v4
+        with:
+          python-version: '3.11'
+
+      - run: pip install -r requirements.txt
+
+      - name: Run RCA for ${{ matrix.scenario }}
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          AWS_REGION: ${{ secrets.AWS_REGION }}
+        run: |
+          python src/agent/rca_agent.py \
+            --scenario "${{ matrix.scenario }}" \
+            --output "reports/${{ matrix.scenario }}-demo.json"
+
+      - name: Archive results
+        uses: actions/upload-artifact@v3
+        with:
+          name: demo-${{ matrix.scenario }}
+          path: reports/

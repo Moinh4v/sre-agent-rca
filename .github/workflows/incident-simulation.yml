@@ -1,0 +1,95 @@
+name: SRE RCA Agent - Incident Simulation
+
+on:
+  workflow_dispatch:
+    inputs:
+      alert_id:
+        description: 'Alert ID to investigate'
+        required: false
+        default: 'alert-001'
+      scenario:
+        description: 'Incident scenario'
+        required: false
+        default: 'high-cpu'
+        type: choice
+        options:
+          - high-cpu
+          - memory-leak
+          - database-slow
+          - deployment-failure
+
+jobs:
+  simulate-alert:
+    runs-on: ubuntu-latest
+    environment: production
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+
+      - name: Create incident report directory
+        run: mkdir -p reports/${{ github.run_id }}
+
+      - name: Run RCA Agent
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          AWS_REGION: ${{ secrets.AWS_REGION }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          ALERT_ID: ${{ inputs.alert_id }}
+          SCENARIO: ${{ inputs.scenario }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          python src/agent/rca_agent.py \
+            --alert-id "$ALERT_ID" \
+            --scenario "$SCENARIO" \
+            --output "reports/${{ github.run_id }}/rca_report.json"
+
+      - name: Generate markdown report
+        run: |
+          python src/utils/report_generator.py \
+            --input "reports/${{ github.run_id }}/rca_report.json" \
+            --output "reports/${{ github.run_id }}/report.md"
+
+      - name: Create GitHub Issue
+        uses: actions/github-script@v6
+        with:
+          script: |
+            const fs = require('fs');
+            const report = fs.readFileSync('reports/${{ github.run_id }}/report.md', 'utf8');
+
+            const issue = await github.rest.issues.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title: `[RCA] ${{ inputs.alert_id }} - ${{ inputs.scenario }}`,
+              body: report,
+              labels: ['incident', 'rca', 'automated']
+            });
+
+            console.log(`Created issue: ${issue.data.html_url}`);
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v3
+        with:
+          name: rca-report-${{ github.run_id }}
+          path: reports/${{ github.run_id }}/
+
+  post-analysis:
+    needs: simulate-alert
+    runs-on: ubuntu-latest
+    if: always()
+
+    steps:
+      - name: Job completion
+        run: |
+          echo "✅ RCA Analysis Complete"
+          echo "📊 Check GitHub Issues for incident report"
